@@ -5890,20 +5890,26 @@ async function removeCur() {
     undoN++;
     stat();
     renderTree();
+    // в просмотре — к следующему по порядку просмотра (как → в vStep: при сортировке по дате ↓ это более новое, плитка выше)
+    const n = vRev() ? cur - 1 : cur;
     if (!wasCur) {
       select(cur, false);
-    } else if (viewer && cur >= items.length) {
-      // удалили последнее превью в списке: дальше — первое превью следующей папки;
+    } else if (viewer && (n < 0 || n >= items.length)) {
+      // удалили крайнее превью: дальше — «начало» следующей папки по тому же порядку;
       // если следующей нет — остаёмся на предыдущем (а если список пуст, идём в прошлую папку)
-      if (!crossFolder(1, false, true)) {
+      const td = sort === 'date' && tdesc ? -1 : 1;
+      if (!crossFolder(td, n < 0, true)) {
         if (items.length) {
-          select(items.length - 1);
+          select(n < 0 ? 0 : items.length - 1);
           toast('Deleted. Ctrl+Z brings it back');
-        } else if (!crossFolder(-1, true, true)) {
+        } else if (!crossFolder(-td, n >= 0, true)) {
           closeViewer();
           toast('No previews left');
         }
       }
+    } else if (viewer) {
+      select(n);
+      toast('Deleted. Ctrl+Z brings it back');
     } else {
       select(cur);
       if (viewer) toast('Deleted. Ctrl+Z brings it back');
