@@ -4169,9 +4169,10 @@ code{padding:1px 6px;border-radius:5px;background:#00000050;font-family:Consolas
     <div class="keys">
       <h3>Gallery</h3>
       <span><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> <kbd>Home</kbd> <kbd>End</kbd></span><span>select a preview</span>
-      <span><kbd>Enter</kbd> <kbd>Space</kbd></span><span>open the viewer with the preview sheet (the video starts only with Autoplay)</span>
+      <span><kbd>Enter</kbd></span><span>open the viewer full screen; Enter again: in the window, then back to the gallery (the video starts only with Autoplay)</span>
+      <span><kbd>Space</kbd></span><span>open the viewer in the window</span>
       <span><kbd>E</kbd></span><span id="kexp">show the file in Explorer</span>
-      <span><kbd>Del</kbd></span><span>delete the video (or all selected)</span>
+      <span><kbd>Del</kbd></span><span>delete the video (or all selected); then the next one the way you were going</span>
       <span><kbd>Backspace</kbd> <kbd>Alt+↑</kbd></span><span>parent folder</span>
       <span><kbd>[</kbd> <kbd>]</kbd></span><span>previous / next folder of the same level</span>
       <span><kbd>PgUp</kbd> <kbd>PgDn</kbd></span><span>previous / next folder with videos, through the whole tree in its order</span>
@@ -4183,19 +4184,20 @@ code{padding:1px 6px;border-radius:5px;background:#00000050;font-family:Consolas
       <h3>Folder tree (after a click on a folder)</h3>
       <span><kbd>↑</kbd> <kbd>↓</kbd> <kbd>Home</kbd> <kbd>End</kbd></span><span>previous / next folder</span>
       <span><kbd>←</kbd> <kbd>→</kbd></span><span>collapse / expand (or go to the parent / first subfolder)</span>
-      <span><kbd>Del</kbd></span><span>delete the folder with everything in it</span>
+      <span><kbd>Del</kbd></span><span>delete the folder with everything in it (then the next folder the way you were going)</span>
       <span><kbd>Esc</kbd> <kbd>Enter</kbd> <kbd>Tab</kbd></span><span>back to the gallery</span>
       <h3>Viewer</h3>
       <span><kbd>Space</kbd></span><span>play / pause (on the sheet: start the video)</span>
-      <span><kbd>Enter</kbd></span><span>full screen on / off</span>
+      <span><kbd>Enter</kbd></span><span>in turn: full screen → window → gallery</span>
       <span>Click, double click</span><span>click: play / pause; double click: full screen on / off</span>
-      <span><kbd>←</kbd> <kbd>→</kbd></span><span>while playing: seek 5 s; paused or on the sheet: previous / next (past the last one: the next folder); mouse wheel too</span>
+      <span><kbd>←</kbd> <kbd>→</kbd></span><span>while playing: seek 5 s; paused or on the sheet: previous / next in the gallery order (held: faster and faster, up to 8 a second); past the end: the next folder in the tree, past the start: the previous one; mouse wheel too</span>
+      <span><kbd>Shift+↑</kbd> <kbd>Shift+↓</kbd></span><span>previous / next video, also while playing</span>
       <span><kbd>Shift</kbd> <kbd>Ctrl</kbd> + <kbd>←</kbd> <kbd>→</kbd></span><span>seek 30 s / 2 min</span>
       <span><kbd>↑</kbd> <kbd>↓</kbd> <kbd>M</kbd></span><span>volume, mute</span>
       <span><kbd>,</kbd> <kbd>.</kbd></span><span>on pause: frame back / forward</span>
       <span><kbd>Shift+,</kbd> <kbd>Shift+.</kbd></span><span>slower / faster (0.5× to 2×)</span>
       <span><kbd>Backspace</kbd></span><span>back to the start and the preview sheet</span>
-      <span><kbd>Del</kbd> <kbd>E</kbd></span><span>delete the video, show it in Explorer</span>
+      <span><kbd>Del</kbd> <kbd>E</kbd></span><span>delete the video (then the next one the way you were going, in this folder), show it in Explorer</span>
       <span><kbd>[</kbd> <kbd>]</kbd> <kbd>PgUp</kbd> <kbd>PgDn</kbd></span><span>previous / next folder</span>
       <span><kbd>I</kbd></span><span>hide the bottom bar</span>
       <span><kbd>Esc</kbd> <kbd>\</kbd></span><span>Esc: from the video back to the sheet, from the sheet close; \ closes at once</span>
@@ -4253,6 +4255,8 @@ let jobTimer = 0, wasRunning = false, lastFail = 0;
 let ign = {exts: [], files: 0};
 let player = {ok: true, name: 'default app', add: false, os: 'win'};
 let picked = new Set(), anchor = -1;   // выделенные плитки (номера пар) и опорная плитка для Shift+клик
+let navDir = 1;                      // куда листали превью последний раз: 1 — к концу, -1 — к началу (туда же — удаление)
+let treeDir = 1;                     // куда переходили по папкам последний раз: 1 — вниз по дереву, -1 — вверх
 let opts = {cols: 10, rows: 9, width: 2560, header: false, hw: ''};
 let refreshing = false;
 let M = null;                        // открытое объединение видео: {clips: [{id, info, cuts, snaps}], sel}
@@ -4285,11 +4289,17 @@ const byName = (a, b) => segCmp(a.dir, b.dir) ||
   a.name.localeCompare(b.name, undefined, {numeric: true, sensitivity: 'base'});
 // направление по умолчанию при выборе ключа: имя — от А до Я, остальное (дата — сначала новые) — от большего
 const sortDesc = k => k !== 'name';
+// порядок галереи. По имени подпапки (с «include subfolders») идут как в дереве — его ключ и направление, а
+// направление галереи разворачивает только файлы внутри папки: листание через подпапки и переход за край папки
+// идут одним порядком. По дате и размеру превью подпапок идут вперемешку
 function itemCmp() {
   const sg = sdesc ? -1 : 1;
   if (sort === 'date') return (a, b) => sg * (a.mtime - b.mtime) || byName(a, b);
   if (sort === 'size') return (a, b) => sg * (a.size - b.size) || byName(a, b);
-  return sdesc ? (a, b) => byName(b, a) : byName;
+  const rank = new Map(treeOrder(counts(all)).map((d, i) => [d, i]));
+  const at = d => (rank.has(d) ? rank.get(d) : Infinity);
+  return (a, b) => (a.dir === b.dir ? 0 : at(a.dir) - at(b.dir) || segCmp(a.dir, b.dir)) ||
+    sg * a.name.localeCompare(b.name, undefined, {numeric: true, sensitivity: 'base'});
 }
 const inView = it => deep
   ? (folder === '' || it.dir === folder || it.dir.startsWith(folder + '/'))
@@ -4370,9 +4380,9 @@ function addStat(map, k, it) {
   s.size += it.size || 0;
   if ((it.mtime || 0) > s.mtime) s.mtime = it.mtime || 0;
 }
-function counts() {
+function counts(list = src()) {
   const direct = {}, agg = {};
-  for (const it of src()) {
+  for (const it of list) {
     addStat(direct, it.dir, it);
     addStat(agg, '', it);
     const p = it.dir ? it.dir.split('/') : [];
@@ -4512,7 +4522,7 @@ function neighbor(dir) {
   return dir > 0 ? after[0] : before[before.length - 1];
 }
 
-// перейти в соседнюю папку; last — встать на её последнее превью, иначе на первое
+// перейти в соседнюю папку; last — встать на её конец, иначе на начало
 function crossFolder(dir, last, quiet) {
   const t = neighbor(dir);
   if (t === undefined) {
@@ -4523,16 +4533,25 @@ function crossFolder(dir, last, quiet) {
     }
     return false;
   }
+  enterFolder(t, dir, last);
+  return true;
+}
+// открыть папку t, придя в неё по дереву в сторону dir; last — встать на её конец, иначе на начало. С подпапками
+// конец — последнее превью самой папки: назад приходят из её подпапки, и подпапки (они ниже по дереву) уже пройдены
+function enterFolder(t, dir, last) {
+  treeDir = dir;
   clearTimeout(treeDefer);
   treeDefer = 0;
   folder = t;
   revealTree(t);
   applyView(null);
-  let k = -1;
-  items.forEach((it, i) => { if (it.dir === t && (last || k < 0)) k = i; });
-  select(k < 0 ? 0 : k);
+  let k = 0;
+  if (last) {
+    k = items.length - 1;
+    for (let i = items.length - 1; i >= 0; i--) if (items[i].dir === t) { k = i; break; }
+  }
+  select(k);
   toast('Folder: ' + (t || ROOT));
-  return true;
 }
 
 // куда идут клавиши: 'grid' — галерея, 'tree' — дерево папок (после клика по строке дерева)
@@ -4551,6 +4570,7 @@ function treeKey(e) {
   const kids = buildTree(), vis = visDirs(kids);
   switch (e.code) {
     case 'ArrowUp': case 'ArrowDown': {
+      treeDir = e.code === 'ArrowDown' ? 1 : -1;
       const i = vis.indexOf(folder);
       const t = vis[i < 0 ? 0 : Math.max(0, Math.min(vis.length - 1, i + (e.code === 'ArrowDown' ? 1 : -1)))];
       if (t !== undefined && t !== folder) setFolder(t, e.repeat);
@@ -4608,7 +4628,7 @@ function siblingFolder(dir) {
   const kids = buildTree()[parentOf(folder)] || [];
   const i = kids.indexOf(folder), t = i >= 0 ? kids[i + dir] : undefined;
   if (t === undefined) toast('No more folders on this level');
-  else setFolder(t);
+  else { treeDir = dir; setFolder(t); }
 }
 
 /* ───── сетка ───── */
@@ -4778,16 +4798,17 @@ function showViewer() {
   $('#verr').hidden = !it.err;
   $('#verr').textContent = it.err ? 'Not deleted: ' + it.err : '';
   $('#vdel').textContent = it.nv ? 'Delete video' : 'Delete preview';
-  // новое превью: видео стартует само только по Play/«Play here», «следующему по окончании» или с Autoplay; иначе — лист
+  // новое превью: видео стартует само только по Play/«Play here», «следующему по окончании» или с Autoplay; иначе — лист.
+  // Листание клавишей: Autoplay — когда клавишу отпустят (flipStop)
   if (changed) {
-    const start = (P.start || pAuto) && !C;  // при обрезке и склейке — только лист: плеер закрыл бы их
+    const start = (P.start || (pAuto && !FH.quiet)) && !C;  // при обрезке и склейке — только лист: плеер закрыл бы их
     P.start = false;
     if (start && it.nv && !trimBusy(it.id)) playerOn();
     else { pRelease(); P.on = false; P.bad = false; $('#vfail').hidden = true; pView(false); }
   } else if (!pLoaded()) pView(false);  // видео отпустили (например, удаление не удалось) — лист
   else if (P.vid && vv.paused) { pView(true); pPauseLater(); }  // кадр паузы: таймер возврата к листу заново
   else pView(P.vid);
-  for (const d of [1, 2, -1]) if (items[vAt(d)]) new Image().src = purl(items[vAt(d)]);
+  for (const d of [navDir, 2 * navDir, -navDir]) if (items[cur + d]) new Image().src = purl(items[cur + d]);  // по ходу листания
   barShow();
 }
 function openViewer(play = false) {
@@ -4802,6 +4823,7 @@ function openViewer(play = false) {
   showViewer();  // в окне; полный экран — Enter или двойной клик
 }
 function closeViewer(exitFs = true) {
+  flipStop();
   clearTimeout(P.clickT);
   clearTimeout(P.idleT);
   clearTimeout(P.hudT);
@@ -4818,17 +4840,71 @@ function vCross(dir, last = false) {
   hud(ok ? 'Folder: ' + (folder || ROOT) : dir > 0 ? 'Last folder' : 'First folder');
   return ok;
 }
-// Листание в просмотре идёт по порядку галереи, кроме сортировки по дате: там «вперёд» — всегда к более новому,
-// даже если галерея (sdesc) и дерево (tdesc) развёрнуты — свежие сверху (решение владельца).
-// dir: +1 — дальше, -1 — назад; vRev() — просмотр идёт против галереи; vAt(dir) — номер соседней плитки в галерее
-const vRev = () => sort === 'date' && sdesc;
-const vAt = dir => cur + (vRev() ? -dir : dir);
+// Листание в просмотре — по порядку галереи: -1 (←) к началу, +1 (→) к концу; где начало и конец, задаёт сортировка
+// галереи. За краем — соседняя папка по порядку дерева: за концом — следующая (ниже) с её начала, за началом —
+// предыдущая (выше) с её конца (решение владельца; прежнее «по дате вперёд — к более новому» убрано)
 function vStep(dir) {
   if (C) return;
-  const n = vAt(dir);
+  navDir = dir;
+  const n = cur + dir;
   if (n >= 0 && n < items.length) { go(n); return; }
-  vCross(sort === 'date' && tdesc ? -dir : dir, n < 0);  // за краем — соседняя папка; встать на её «начало» по тому же порядку
+  vCross(dir, dir < 0);
 }
+
+// Листание зажатой клавишей (←/→ на листе и на паузе, Shift+↑/↓ всегда): первое превью — сразу, дальше — через
+// HOLD мс с ускорением, не чаще 8 в секунду. Ведёт таймер, а не автоповтор клавиатуры; автоповтор клавиши,
+// нажатой для перемотки, не листает (после конца видео зажатая стрелка проскакивала бы десятки превью).
+// За край папки зажатая клавиша не уходит — только новым нажатием. Пока клавиша зажата, Autoplay молчит (FH.quiet):
+// видео того превью, на котором остановились, запускается, когда клавишу отпустят
+const HOLD = [500, 250, 125];
+const FH = {code: null, dir: 0, n: 0, t: 0, shift: false, quiet: false, id0: null};
+function flipStart(code, dir, shift) {
+  flipStop();
+  FH.id0 = items[cur] ? items[cur].id : null;
+  FH.code = code;
+  FH.dir = dir;
+  FH.n = 0;
+  FH.shift = shift;
+  flipGo(() => vStep(dir));
+  if (!viewer || C) { flipStop(); return; }
+  FH.t = setTimeout(flipTick, HOLD[0]);
+}
+function flipGo(f) {
+  FH.quiet = true;
+  try { f(); } finally { FH.quiet = false; }
+}
+function flipTick() {
+  FH.t = 0;
+  if (FH.code === null) return;
+  if (!viewer || C) { flipStop(); return; }
+  const n = cur + FH.dir;
+  if (n < 0 || n >= items.length) {  // край папки: ждём, пока отпустят клавишу
+    hud(FH.dir > 0 ? 'End of the folder: press again for the next one' : 'Start of the folder: press again for the previous one');
+    return;
+  }
+  FH.n++;
+  navDir = FH.dir;
+  flipGo(() => go(n));
+  FH.t = setTimeout(flipTick, HOLD[Math.min(FH.n, HOLD.length - 1)]);
+}
+// конец листания; play — клавишу отпустили: с Autoplay запустить видео превью, на котором остановились
+// (другая клавиша, закрытие просмотра и уход из окна ничего не запускают)
+function flipStop(play) {
+  clearTimeout(FH.t);
+  FH.t = 0;
+  if (FH.code === null) return;
+  FH.code = null;
+  const it = items[cur];
+  if (play && viewer && pAuto && !C && it && it.id !== FH.id0 && it.nv && !pLoaded() && !trimBusy(it.id)) playerOn();
+}
+addEventListener('keyup', e => {
+  if (FH.code === null) return;
+  if (e.code === FH.code) flipStop(true);
+  // отпустили Shift, а стрелка ещё зажата: листание стоит, автоповтор стрелки глушится до её отпускания
+  // (иначе он менял бы громкость)
+  else if (FH.shift && e.key === 'Shift') { clearTimeout(FH.t); FH.t = 0; }
+});
+addEventListener('blur', () => flipStop());
 
 /* ───── встроенный плеер (как в VO Media): видео прямо в просмотре вместо листа ───── */
 
@@ -4943,7 +5019,7 @@ function pRelease() {
   vv.hidden = true;
 }
 function pPrefetch() {
-  const it = (vRev() ? items.slice(0, cur).reverse() : items.slice(cur + 1)).find(it => it.nv && !trimBusy(it.id));
+  const it = (navDir < 0 ? items.slice(0, cur).reverse() : items.slice(cur + 1)).find(it => it.nv && !trimBusy(it.id));
   if (!it || P.prefetched.has(it.id)) return;
   P.prefetched.add(it.id);
   api('/api/prefetch', true, {id: it.id}).catch(() => {});
@@ -5078,7 +5154,7 @@ function pEnded() {
   pUi();
   if (pNext && !pLoop) {
     const it = P.file;
-    const s = vRev() ? -1 : 1;  // следующее — по порядку просмотра (vStep)
+    const s = navDir;  // следующее — по ходу листания, как удаление
     for (let i = cur + s; i >= 0 && i < items.length; i += s) {
       if (it && items[i].dir === it.dir && items[i].nv) { P.start = true; go(i); return; }
     }
@@ -5871,6 +5947,8 @@ async function removeCur() {
     select(cur, false);
   }
   if (P.id === it.id) pRelease();  // играющий здесь файл в Windows не перенести; режим плеера остаётся для следующего
+  // последнее превью папки: соседние папки — по порядку дерева до удаления (по дате и размеру опустевшая папка в нём сдвинется)
+  const nb = viewer && items.length === 1 ? [[navDir, neighbor(navDir)], [-navDir, neighbor(-navDir)]] : null;
   const f0 = grid.children[cur];
   f0.classList.add('wait');
   $('#v').classList.add('wait');
@@ -5890,29 +5968,18 @@ async function removeCur() {
     undoN++;
     stat();
     renderTree();
-    // в просмотре — к следующему по порядку просмотра (как → в vStep: при сортировке по дате ↓ это более новое, плитка выше)
-    const n = vRev() ? cur - 1 : cur;
+    // дальше — следующее по ходу листания (navDir: листали влево — влево), и только в этой папке: у края остаёмся
+    // на крайнем превью. В соседнюю папку просмотр уходит, только если в этой ничего не осталось: по ходу листания
+    // (за концом — начало следующей, за началом — конец предыдущей), а если там папок нет — с другой стороны
     if (!wasCur) {
       select(cur, false);
-    } else if (viewer && (n < 0 || n >= items.length)) {
-      // удалили крайнее превью: дальше — «начало» следующей папки по тому же порядку;
-      // если следующей нет — остаёмся на предыдущем (а если список пуст, идём в прошлую папку)
-      const td = sort === 'date' && tdesc ? -1 : 1;
-      if (!crossFolder(td, n < 0, true)) {
-        if (items.length) {
-          select(n < 0 ? 0 : items.length - 1);
-          toast('Deleted. Ctrl+Z brings it back');
-        } else if (!crossFolder(-td, n >= 0, true)) {
-          closeViewer();
-          toast('No previews left');
-        }
-      }
-    } else if (viewer) {
-      select(n);
-      toast('Deleted. Ctrl+Z brings it back');
-    } else {
-      select(cur);
+    } else if (items.length) {
+      select(clamp(navDir < 0 ? cur - 1 : cur, 0, items.length - 1));
       if (viewer) toast('Deleted. Ctrl+Z brings it back');
+    } else if (viewer) {
+      const to = (nb || [[navDir, neighbor(navDir)], [-navDir, neighbor(-navDir)]]).find(x => x[1] !== undefined);
+      if (to) enterFolder(to[1], to[0], to[0] < 0);
+      else { closeViewer(); toast('No previews left'); }
     }
   } catch (e) {
     f0.classList.remove('wait');
@@ -5984,6 +6051,7 @@ $('#dirs').onclick = e => {
     return;
   }
   if (hasKids && !openDirs.has(d)) { openDirs.add(d); saveOpen(); }
+  if (d !== folder) treeDir = 1;  // другую папку выбрали мышью: после её удаления — следующая ниже
   setFolder(d);
 };
 addEventListener('pointerdown', e => {
@@ -5995,20 +6063,22 @@ $('#crumbs').onclick = e => {
 };
 $('#tsrt').value = tsort;
 $('#tsdir').textContent = tdesc ? '↓' : '↑';
+// по имени галерея идёт по папкам в порядке дерева (itemCmp) — пересортировать и её
+const treeResorted = () => { if (sort === 'name') applyView(); else renderTree(); };
 $('#tsrt').onchange = e => {
   tsort = e.target.value;
   tdesc = sortDesc(tsort);
   store.set('tsort', tsort);
   store.set('tdesc', tdesc ? '1' : '0');
   $('#tsdir').textContent = tdesc ? '↓' : '↑';
-  renderTree();
+  treeResorted();
   e.target.blur();
 };
 $('#tsdir').onclick = () => {
   tdesc = !tdesc;
   store.set('tdesc', tdesc ? '1' : '0');
   $('#tsdir').textContent = tdesc ? '↓' : '↑';
-  renderTree();
+  treeResorted();
 };
 document.addEventListener('click', e => { const b = e.target.closest('button'); if (b) b.blur(); });
 
@@ -6054,6 +6124,8 @@ if (window.ResizeObserver) new ResizeObserver(setHH).observe(hdr);
 // клавиатура: общее (меню, окна, F5) — здесь; дальше разбирают viewerKey (просмотр), treeKey (дерево, когда
 // клавиатура у него: zone === 'tree') и gridKey (галерея). Каждая возвращает true, если клавиша обработана
 addEventListener('keydown', e => {
+  // листание зажатой клавишей прекращает любая другая клавиша, кроме Shift, Ctrl, Alt, Win
+  if (FH.code !== null && e.code !== FH.code && !/^(Shift|Control|Alt|Meta|OS)/.test(e.code)) flipStop();
   if (!$('#ctx').hidden) {  // открыто контекстное меню: любая клавиша его закрывает, Esc больше ничего не делает
     ctxHide();
     if (e.code === 'Escape') { e.preventDefault(); return; }
@@ -6092,14 +6164,19 @@ function viewerKey(e) {
   const k = e.code;
   if (k === 'KeyZ' && (e.ctrlKey || e.metaKey) && !e.altKey) { if (!e.repeat) undoLast(); return true; }
   if (e.altKey || e.metaKey) return false;
+  if (e.repeat && k === FH.code) return true;  // клавишу листания держат: превью меняет таймер (flipTick)
   if (k === 'ArrowLeft' || k === 'ArrowRight') {
-    // видео играет: голая стрелка — 5 с, Shift — 30 с, Ctrl — 2 мин; на паузе и на листе голая стрелка — соседнее видео,
-    // по одному на нажатие: автоповтор зажатой клавиши не листает (иначе после конца видео перемотка зажатой
-    // стрелкой проскакивала десятки превью)
+    // видео играет: голая стрелка — 5 с, Shift — 30 с, Ctrl — 2 мин; на паузе и на листе голая стрелка — соседнее
+    // видео, зажатая — листает с ускорением (flipStart). Автоповтор клавиши, нажатой для перемотки, не листает
     const dir = k === 'ArrowLeft' ? -1 : 1, playing = pLoaded() && P.vid && !vv.paused;
-    if (!e.ctrlKey && !e.shiftKey && !playing) { if (!e.repeat) vStep(dir); return true; }
+    if (!e.ctrlKey && !e.shiftKey && !playing) { if (!e.repeat) flipStart(k, dir, false); return true; }
     if (pLoaded()) { pSeekBy(dir * (e.ctrlKey ? 120 : e.shiftKey ? 30 : 5)); return true; }
     return false;
+  }
+  // Shift+↑/↓ — предыдущее / следующее видео всегда, и во время воспроизведения (как ←/→ на листе)
+  if ((k === 'ArrowUp' || k === 'ArrowDown') && e.shiftKey && !e.ctrlKey) {
+    if (!e.repeat) flipStart(k, k === 'ArrowUp' ? -1 : 1, true);
+    return true;
   }
   if (e.ctrlKey) return false;
   switch (k) {
@@ -6123,7 +6200,8 @@ function viewerKey(e) {
     // видео на экране — пауза и лист; лист — закрыть просмотр
     case 'Escape': clearTimeout(P.clickT); if (P.vid) { vv.pause(); pView(false); barShow(); } else closeViewer(); return true;
     case 'Space': if (!e.repeat) pPlayPause(); return true;
-    case 'Enter': case 'NumpadEnter': if (!e.repeat) toggleFs(); return true;
+    // Enter по кругу: полный экран → окно → галерея (из галереи Enter открывает просмотр сразу на весь экран)
+    case 'Enter': case 'NumpadEnter': if (!e.repeat) { if (fsOn) leaveFs(); else closeViewer(); } return true;
     // к началу и лист превью; видео остаётся загруженным и на паузе
     case 'Backspace': clearTimeout(P.clickT); if (pLoaded()) { vv.pause(); pSeekTo(0, false); pView(false); barShow(); } return true;
     case 'Comma': case 'Period':
@@ -6147,13 +6225,15 @@ function gridKey(e) {
   if (e.altKey || e.metaKey) return false;
   const cols = getComputedStyle(grid).gridTemplateColumns.split(' ').length;
   switch (e.code) {
-    case 'ArrowRight': if (!e.ctrlKey) go(cur + 1); return !e.ctrlKey;
-    case 'ArrowLeft': if (!e.ctrlKey) go(cur - 1); return !e.ctrlKey;
-    case 'ArrowDown': go(cur + cols); return true;
-    case 'ArrowUp': go(cur - cols); return true;
+    case 'ArrowRight': if (!e.ctrlKey) { navDir = 1; go(cur + 1); } return !e.ctrlKey;
+    case 'ArrowLeft': if (!e.ctrlKey) { navDir = -1; go(cur - 1); } return !e.ctrlKey;
+    case 'ArrowDown': navDir = 1; go(cur + cols); return true;
+    case 'ArrowUp': navDir = -1; go(cur - cols); return true;
     case 'Home': select(0); return true;
     case 'End': select(items.length - 1); return true;
-    case 'Enter': case 'NumpadEnter': case 'Space': openViewer(); return true;
+    // Enter по кругу: галерея → просмотр на весь экран → в окне → галерея (дальше — viewerKey); Space — сразу в окне
+    case 'Enter': case 'NumpadEnter': if (!e.repeat && items.length) { openViewer(); enterFs(); } return true;
+    case 'Space': openViewer(); return true;
     case 'Escape': if (picked.size) { picked.clear(); pickStat(); return true; } return false;
     case 'Delete': if (!e.repeat) { if (picked.size) deleteSelected(); else removeCur(); } return true;
     case 'Backspace': if (!e.repeat) parentFolder(); return true;
@@ -6679,6 +6759,7 @@ addEventListener('contextmenu', e => {
   if (d) {
     const rel = d.dataset.d;
     zone = 'tree';
+    if (rel !== folder) treeDir = 1;  // как клик мышью
     setFolder(rel);  // меню относится к этой папке: она становится выбранной
     const n = videoCount();
     ctxShow(e, rel || ROOT, [
@@ -6792,11 +6873,25 @@ async function folderDelete(target = folder) {
     '; subfolders: ' + info.dirs + '. Total ' + fmtSize(info.bytes) + '.\n\nThe folder will be moved to _to_delete with its subfolders ' +
     'and all files (the "include subfolders" checkbox does not matter). Ctrl+Z brings it back.', 'Delete folder');
   if (!yes) return;
+  // куда встать: соседняя строка дерева в нынешнем порядке — по ходу переходов по папкам (treeDir: вниз — следующая
+  // после удаляемой с её подпапками, вверх — предыдущая), у края — с другой стороны. Клавиатура остаётся там же
+  const vis = visDirs(buildTree()), at = vis.indexOf(target);
+  const inT = d => d === target || d.startsWith(target + '/');
+  const below = at < 0 ? undefined : vis.slice(at + 1).find(d => !inT(d)), above = at > 0 ? vis[at - 1] : undefined;
+  const next = treeDir < 0 ? (above !== undefined ? above : below) : (below !== undefined ? below : above);
   try {
     const r = await api('/api/folder/delete', true, {dir: target});
     trashInfo = r.trash;
+    const moved = inT(folder);
     forgetDir(target);
-    await load();
+    if (moved && next !== undefined) {
+      const kids = buildTree();  // папка без своих файлов могла держаться только удалённой — тогда её родитель
+      let d = next;
+      while (d && !(d in kids)) d = parentOf(d);
+      folder = d;
+    }
+    await load(moved ? null : undefined);
+    if (moved) select(0);
     toast('Folder "' + target + '" moved to _to_delete. Ctrl+Z brings it back');
   } catch (e) {
     toast('Not deleted: ' + e.message, true);
