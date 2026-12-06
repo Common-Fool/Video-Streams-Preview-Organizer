@@ -5153,10 +5153,10 @@ function pEnded() {
   pProgress(true);
   pUi();
   if (pNext && !pLoop) {
-    const it = P.file;
-    const s = navDir;  // следующее — по ходу листания, как удаление
-    for (let i = cur + s; i >= 0 && i < items.length; i += s) {
-      if (it && items[i].dir === it.dir && items[i].nv) { P.start = true; go(i); return; }
+    // следующее — по списку галереи, как → (в корне с подпапками — и из другой папки), по ходу листания; то же,
+    // что предзагружено (pPrefetch). Раньше бралось только из папки прошлого видео — в общем списке перескакивало
+    for (let i = cur + navDir; i >= 0 && i < items.length; i += navDir) {
+      if (items[i].nv && !trimBusy(items[i].id)) { P.start = true; go(i); return; }
     }
   }
   pView(false);  // досмотрели — лист
