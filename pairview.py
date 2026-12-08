@@ -1917,6 +1917,17 @@ def use_gpu(video, info):
     return GPU['by'][key]
 
 
+def ts_label(t, fs):
+    """Фильтр drawtext: время кадра (pts + смещение перемотки t) как ЧЧ:ММ:СС на тёмной плашке в правом нижнем углу.
+
+    Формат — %H:%M:%S, не %T: ffmpeg 8.1 под Windows (strftime библиотеки C) %T не знает и рисует пустую строку —
+    превью выходили без таймкодов. Двоеточия формата экранированы для двух разборов: опций фильтра и аргументов %{pts}.
+    """
+    colon = '\\' * 3 + ':'
+    return (",drawtext=fontfile=font.ttf:text='%%{pts\\:gmtime\\:%.3f\\:%%H%s%%M%s%%S}':fontsize=%d"
+            ":fontcolor=white:box=1:boxcolor=black@0.5:boxborderw=2:x=w-tw-5:y=h-th-4") % (t, colon, colon, fs)
+
+
 def extract_batch(video, jr, work, idx, times, tw, text, fs, hw):
     """Взять сразу много кадров одним запуском ffmpeg. Возвращает (номера готовых кадров, текст ошибки).
 
@@ -1932,8 +1943,7 @@ def extract_batch(video, jr, work, idx, times, tw, text, fs, hw):
         cmd += ['-threads', '1', '-noaccurate_seek', '-ss', '%.3f' % t, '-i', video]
         c = '[%d:v:0]scale=%d:-2:flags=area' % (k, tw)
         if text:
-            c += (",drawtext=fontfile=font.ttf:text='%%{pts\\:gmtime\\:%.3f\\:%%T}':fontsize=%d"
-                  ":fontcolor=white:box=1:boxcolor=black@0.5:boxborderw=2:x=w-tw-5:y=h-th-4") % (t, fs)
+            c += ts_label(t, fs)
         chains.append(c + '[o%d]' % k)
         outs += ['-map', '[o%d]' % k, '-frames:v', '1', '%s/f%02d.png' % (jr, i)]
     cmd += ['-filter_complex', ';'.join(chains)] + outs
@@ -2013,9 +2023,7 @@ def make_preview(g, work, jid, redo=False):
                 tt = t if attempt < 2 else max(0.0, t - 3.0)
                 vf = 'scale=%d:-2:flags=area' % tw  # area вдвое быстрее bicubic и для уменьшения не хуже
                 if text:
-                    # метка — реальное время кадра (pts + смещение перемотки) на тёмной плашке в правом нижнем углу
-                    vf += (",drawtext=fontfile=font.ttf:text='%%{pts\\:gmtime\\:%.3f\\:%%T}':fontsize=%d"
-                           ":fontcolor=white:box=1:boxcolor=black@0.5:boxborderw=2:x=w-tw-5:y=h-th-4") % (tt, fs_ts)
+                    vf += ts_label(tt, fs_ts)  # метка — реальное время кадра на тёмной плашке в правом нижнем углу
                 cmd = [FF['ffmpeg'], '-hide_banner', '-loglevel', 'error', '-nostdin', '-y']
                 if attempt == 0:
                     cmd += ['-hwaccel', 'cuda']
@@ -4188,7 +4196,7 @@ code{padding:1px 6px;border-radius:5px;background:#00000050;font-family:Consolas
       <span><kbd>Esc</kbd> <kbd>Enter</kbd> <kbd>Tab</kbd></span><span>back to the gallery</span>
       <h3>Viewer</h3>
       <span><kbd>Space</kbd></span><span>play / pause (on the sheet: start the video)</span>
-      <span><kbd>Enter</kbd></span><span>in turn: full screen → window → gallery</span>
+      <span><kbd>Enter</kbd></span><span>video on screen: full screen on / off; on the sheet, in turn: full screen → window → gallery</span>
       <span>Click, double click</span><span>click: play / pause; double click: full screen on / off</span>
       <span><kbd>←</kbd> <kbd>→</kbd></span><span>while playing: seek 5 s; paused or on the sheet: previous / next in the gallery order (held: faster and faster, up to 8 a second); past the end: the next folder in the tree, past the start: the previous one; mouse wheel too</span>
       <span><kbd>Shift+↑</kbd> <kbd>Shift+↓</kbd></span><span>previous / next video, also while playing</span>
@@ -4196,12 +4204,12 @@ code{padding:1px 6px;border-radius:5px;background:#00000050;font-family:Consolas
       <span><kbd>↑</kbd> <kbd>↓</kbd> <kbd>M</kbd></span><span>volume, mute</span>
       <span><kbd>,</kbd> <kbd>.</kbd></span><span>on pause: frame back / forward</span>
       <span><kbd>Shift+,</kbd> <kbd>Shift+.</kbd></span><span>slower / faster (0.5× to 2×)</span>
-      <span><kbd>Backspace</kbd></span><span>back to the start and the preview sheet</span>
+      <span><kbd>Backspace</kbd></span><span>back to the start: a playing video keeps playing; paused or on the sheet: the preview sheet</span>
       <span><kbd>Del</kbd> <kbd>E</kbd></span><span>delete the video (then the next one the way you were going, in this folder), show it in Explorer</span>
       <span><kbd>[</kbd> <kbd>]</kbd> <kbd>PgUp</kbd> <kbd>PgDn</kbd></span><span>previous / next folder</span>
       <span><kbd>I</kbd></span><span>hide the bottom bar</span>
       <span><kbd>Esc</kbd> <kbd>\</kbd></span><span>Esc: from the video back to the sheet, from the sheet close; \ closes at once</span>
-      <span>Sheet and video</span><span>the sheet is shown until the video plays and again after 2 s of pause; buttons Select, Trim, Delete are on the sheet</span>
+      <span>Sheet and video</span><span>the sheet is shown until the video plays and again after 1 s of pause; buttons Select, Trim, Delete are on the sheet</span>
       <span>Buttons in the bar</span><span>A▶ autoplay (opening starts the video), ▶| next video at the end, ↻ loop; playback resumes where you stopped</span>
       <h3>Trimming</h3>
       <span><kbd>←</kbd> <kbd>→</kbd></span><span>cursor by 1 s (Shift — 10 s, Ctrl — 1 min)</span>
@@ -4930,7 +4938,7 @@ function pControls() {
   $('#vrate').textContent = pRate + '×';
   vv.loop = pLoop;
 }
-// что видно: video — кадр видео (играет или пауза меньше 2 с), иначе лист превью. Шкала и управление — пока видео
+// что видно: video — кадр видео (играет или пауза меньше 1 с), иначе лист превью. Шкала и управление — пока видео
 // загружено; кнопки действий (Select, Open in…, Trim, Delete) — только у листа
 function pView(video) {
   P.vid = !!video;
@@ -4944,10 +4952,10 @@ function pView(video) {
   if (!P.vid) $('#v').classList.remove('idle', 'nocur');
   pControls();
 }
-// пауза дольше 2 с — снова лист превью (видео остаётся на паузе на том же месте)
+// пауза дольше 1 с (решение владельца; было 2 с) — снова лист превью (видео остаётся на паузе на том же месте)
 function pPauseLater() {
   clearTimeout(P.pauseT);
-  P.pauseT = setTimeout(() => { if (viewer && P.on && vv.paused && !C) { pView(false); barShow(); } }, 2000);
+  P.pauseT = setTimeout(() => { if (viewer && P.on && vv.paused && !C) { pView(false); barShow(); } }, 1000);
 }
 const pLoaded = () => P.on && P.id !== null && !P.bad;
 // играть или пауза: Space и одиночный клик в просмотре
@@ -5099,7 +5107,7 @@ function pTick() {
 function pPlay() { const p = vv.play(); if (p && p.catch) p.catch(() => {}); }
 function pToggle() { if (P.id !== null && !P.bad) { if (vv.paused) pPlay(); else vv.pause(); } }
 // Цели зажатой клавиши копятся, последнюю отправляет seeked.
-// show — перемотка на паузе показывает кадр (через 2 с снова лист); отложенная цель из seeked режим не меняет
+// show — перемотка на паузе показывает кадр (через 1 с снова лист); отложенная цель из seeked режим не меняет
 function pSeekTo(t, show = true) {
   if (P.id === null || P.bad) return;
   if (show && P.on && vv.paused && P.resumed) { pView(true); pPauseLater(); }
@@ -6200,10 +6208,16 @@ function viewerKey(e) {
     // видео на экране — пауза и лист; лист — закрыть просмотр
     case 'Escape': clearTimeout(P.clickT); if (P.vid) { vv.pause(); pView(false); barShow(); } else closeViewer(); return true;
     case 'Space': if (!e.repeat) pPlayPause(); return true;
-    // Enter по кругу: полный экран → окно → галерея (из галереи Enter открывает просмотр сразу на весь экран)
-    case 'Enter': case 'NumpadEnter': if (!e.repeat) { if (fsOn) leaveFs(); else closeViewer(); } return true;
-    // к началу и лист превью; видео остаётся загруженным и на паузе
-    case 'Backspace': clearTimeout(P.clickT); if (pLoaded()) { vv.pause(); pSeekTo(0, false); pView(false); barShow(); } return true;
+    // Enter: видео на экране — только полный экран вкл/выкл, в галерею не выходит (решение владельца); лист — по кругу:
+    // полный экран → окно → галерея (из галереи Enter открывает просмотр сразу на весь экран)
+    case 'Enter': case 'NumpadEnter': if (!e.repeat) { if (P.vid) toggleFs(); else if (fsOn) leaveFs(); else closeViewer(); } return true;
+    // к началу: играющее видео играет дальше (решение владельца); на паузе и на листе — лист, видео остаётся загруженным и на паузе
+    case 'Backspace':
+      clearTimeout(P.clickT);
+      if (!pLoaded()) return true;
+      if (P.vid && !vv.paused) { pSeekTo(0, false); vTimeFlash(); return true; }
+      vv.pause(); pSeekTo(0, false); pView(false); barShow();
+      return true;
     case 'Comma': case 'Period':
       if (!pLoaded()) return false;
       if (e.shiftKey) pRateBy(k === 'Comma' ? -1 : 1);
