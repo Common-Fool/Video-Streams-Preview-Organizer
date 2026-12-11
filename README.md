@@ -4,7 +4,7 @@
 
 📢 Updates and new projects: [Telegram channel](https://t.me/common_fool)
 
-A desktop tool for Windows, macOS and Linux for browsing, cleaning up and trimming large video collections (stream recordings, archives on a NAS) through their **contact sheets** — preview images with a grid of timestamped frames.
+A free desktop app for Windows, macOS and Linux for browsing, cleaning up and losslessly trimming large video collections (stream recordings, Twitch VODs, archives on a NAS) through their **contact sheets** — preview images with a grid of timestamped frames. It is a video organizer, a contact sheet generator and a lossless video cutter in one.
 
 It walks a folder and its subfolders, matches every video with its preview image by name, and shows the previews as a gallery. From there you can delete videos (together with their previews), generate missing previews with ffmpeg, trim videos losslessly, and send videos to your video player — without opening each file.
 
